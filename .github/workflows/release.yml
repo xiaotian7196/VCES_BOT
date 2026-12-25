@@ -1,0 +1,104 @@
+name: Build and Release Plugin ZIP
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (leave empty to use v<version> from metadata.yaml)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run unit tests
+        run: |
+          python -m pip install --upgrade pip
+          pip install jinja2 pyyaml
+          python -m unittest discover -s tests -v
+
+      - name: Build plugin ZIP
+        id: build
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import zipfile
+          from pathlib import Path
+          import yaml
+
+          root = Path(".").resolve()
+          meta = yaml.safe_load((root / "metadata.yaml").read_text(encoding="utf-8"))
+          plugin_name = str(meta["name"]).strip()
+          version = str(meta["version"]).strip()
+
+          if os.environ["EVENT_NAME"] == "push":
+              tag = os.environ["REF_NAME"].strip()
+          else:
+              tag = os.environ["INPUT_TAG"].strip() or f"v{version}"
+
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
+              raise SystemExit(f"Invalid release tag: {tag!r}")
+
+          excluded_dirs = {".git", ".github", "__pycache__", "tests", ".venv", "dist"}
+          excluded_files = {".gitignore", "preview.png"}
+          excluded_suffixes = {".pyc", ".pyo", ".zip"}
+
+          dist_dir = root / "dist"
+          dist_dir.mkdir(exist_ok=True)
+          zip_path = dist_dir / f"{plugin_name}-{tag}.zip"
+
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for path in sorted(root.rglob("*")):
+                  if not path.is_file():
+                      continue
+                  rel = path.relative_to(root)
+                  if any(part in excluded_dirs for part in rel.parts):
+                      continue
+                  if rel.name in excluded_files or path.suffix.lower() in excluded_suffixes:
+                      continue
+                  arcname = f"{plugin_name}/{rel.as_posix()}"
+                  zf.write(path, arcname)
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              if zf.testzip() is not None:
+                  raise SystemExit("ZIP integrity check failed")
+              print(f"Built {zip_path.name} ({zip_path.stat().st_size} bytes):")
+              for info in zf.infolist():
+                  print(f"  {info.filename} ({info.file_size} B)")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"zip_path={zip_path.as_posix()}\n")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.build.outputs.tag }}
+          ZIP_PATH: ${{ steps.build.outputs.zip_path }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_PATH" --clobber
+          else
+            gh release create "$TAG" "$ZIP_PATH" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
