@@ -1,1 +1,45 @@
-# VCES_BOT
+# VCES VA 运控助手（AstrBot 插件）
+
+基于 [AstrBot 插件开发规范](https://docs.astrbot.app/dev/star/plugin-new.html) 编写的模拟飞行 VA（虚拟中国东方航空 Virtual China Eastern Group）运控插件。
+
+## 当前功能
+
+- **实时飞行机组态势图**：从 `https://sys.vmscesva.com/livemap` 背后的 phpVMS v7 ACARS 接口（`/api/acars`）实时拉取在线机组信息，并使用 AstrBot 内置 `html_render`（HTML + Jinja2）渲染为运控态势卡片图片发送给用户；若图片渲染服务异常则自动降级为纯文本播报。
+
+## 安装与部署
+
+1. 将本项目目录放入 AstrBot 插件目录，例如：
+   ```bash
+   AstrBot/data/plugins/astrbot_plugin_vces_ops/
+   ```
+2. 重启 AstrBot 或在 WebUI「插件」页重载插件（AstrBot 会自动安装 `requirements.txt` 中的依赖）。
+3. 如需调整站点地址、超时或为后续功能填入 phpVMS `api_key`，可在 AstrBot WebUI 的插件配置页直接修改（由 `_conf_schema.json` 自动生成表单）。
+
+## 指令列表
+
+| 指令 | 别名 | 说明 |
+| --- | --- | --- |
+| `/valive` | `/实时机组`、`/在线机组` | 查询当前实时在线飞行机组并渲染态势图片 |
+
+## 目录结构与功能扩展方式
+
+```text
+.
+├── main.py                  # AstrBot Star 入口与指令路由（薄入口）
+├── client.py                # 共享异步 phpVMS v7 HTTP 客户端（aiohttp）
+├── features/
+│   └── live_flights.py      # 实时机组数据解析与模板上下文构建
+├── templates/
+│   └── live_flights.html    # 实时机组态势图 Jinja2 HTML 模板
+├── metadata.yaml            # AstrBot 插件元数据
+├── _conf_schema.json        # AstrBot WebUI 插件配置定义
+├── requirements.txt         # 第三方 Python 依赖
+└── tests/
+    └── test_live_flights.py # 解析、模板转义与客户端单元测试
+```
+
+后续扩展新的 VA 运控功能（如飞行员查询、PIREP 审核状态、机场 METAR/TAF、机队态势等）只需三步：
+
+1. **接口层**：在 `client.py` 的 `PhpVmsClient` 中添加一个异步方法调用 `await self.get_json(...)`；
+2. **业务与视图层**：在 `features/` 下新增功能模块（如需出图，在 `templates/` 下新增对应的 Jinja2 HTML 模板）；
+3. **指令层**：在 `main.py` 的 `VcesOpsPlugin` 中新增一个 `@filter.command("...")` 方法调用该功能模块（如 `/vametar`、`/vapilot` 等）。

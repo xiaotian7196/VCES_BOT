@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=800, height=100">
+  <title>VCES 实时飞行机组态势</title>
+  <style>
+    :root {
+      --navy: #13264d;
+      --blue: #1d4a94;
+      --red: #d7001c;
+      --ink: #161f30;
+      --muted: #647084;
+      --line: #d9e0e8;
+      --line-soft: #e9edf3;
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --soft: #f8f9fb;
+      --airborne-fg: #1d4a94;
+      --airborne-bg: #eef3fb;
+      --approach-fg: #17693f;
+      --approach-bg: #edf7f1;
+      --ground-fg: #7a5200;
+      --ground-bg: #fcf5e3;
+      --alert-fg: #a80016;
+      --alert-bg: #fcecef;
+    }
+
+    * {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      max-width: 800px;
+      height: auto;
+      min-height: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .board {
+      width: 100%;
+      padding: 16px;
+    }
+
+    .header {
+      background: var(--card);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--red);
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-logo {
+      height: 30px;
+      width: auto;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .brand-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--line);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--navy);
+      line-height: 1.2;
+      margin: 0;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .live-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border: 1px solid var(--line);
+      background: var(--soft);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .live-sq {
+      width: 6px;
+      height: 6px;
+      background: #16a34a;
+    }
+
+    .live-sq.idle {
+      background: #94a3b8;
+    }
+
+    .timestamp {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .kpi-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-top: 0;
+    }
+
+    .kpi-item {
+      padding: 10px 16px;
+      border-right: 1px solid var(--line-soft);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+    }
+
+    .kpi-item:last-child {
+      border-right: 0;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .kpi-value {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--navy);
+      line-height: 1;
+    }
+
+    .kpi-value.accent {
+      color: var(--red);
+    }
+
+    .flights {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .flight-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--blue);
+      padding: 14px 16px;
+    }
+
+    .flight-card.tone-approach {
+      border-left-color: var(--approach-fg);
+    }
+
+    .flight-card.tone-ground {
+      border-left-color: #c2870e;
+    }
+
+    .flight-card.tone-alert {
+      border-left-color: var(--red);
+    }
+
+    .flight-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+
+    .ident-block {
+      min-width: 132px;
+      max-width: 155px;
+      flex-shrink: 0;
+    }
+
+    .ident-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ident {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--navy);
+      letter-spacing: 0.02em;
+    }
+
+    .callsign-sub {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--soft);
+      border: 1px solid var(--line);
+      padding: 1px 5px;
+    }
+
+    .airline-name {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 150px;
+    }
+
+    .route-block {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .airport {
+      min-width: 72px;
+      max-width: 112px;
+    }
+
+    .airport.arr {
+      text-align: right;
+    }
+
+    .icao {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.1;
+    }
+
+    .airport-name {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 112px;
+    }
+
+    .progress-wrap {
+      flex: 1;
+      min-width: 120px;
+    }
+
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+
+    .progress-track {
+      height: 5px;
+      background: #e5eaf1;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--navy);
+    }
+
+    .alt-apt {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 5px;
+      text-align: center;
+    }
+
+    .status-block {
+      flex-shrink: 0;
+      text-align: right;
+    }
+
+    .status-badge {
+      display: inline-block;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    .status-airborne {
+      color: var(--airborne-fg);
+      background: var(--airborne-bg);
+      border-color: #cdddf5;
+    }
+
+    .status-approach {
+      color: var(--approach-fg);
+      background: var(--approach-bg);
+      border-color: #c5e6d2;
+    }
+
+    .status-ground {
+      color: var(--ground-fg);
+      background: var(--ground-bg);
+      border-color: #eedba8;
+    }
+
+    .status-alert {
+      color: var(--alert-fg);
+      background: var(--alert-bg);
+      border-color: #f3c4cc;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1.18fr 0.92fr 1.15fr 0.72fr 1.05fr;
+      gap: 0;
+      margin-top: 10px;
+      border: 1px solid var(--line-soft);
+      background: var(--soft);
+    }
+
+    .metric {
+      padding: 7px 10px;
+      border-right: 1px solid var(--line-soft);
+      min-width: 0;
+    }
+
+    .metric:last-child {
+      border-right: 0;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--muted);
+      font-weight: 500;
+      margin-bottom: 3px;
+    }
+
+    .metric-value {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .metric-value.sans {
+      font-family: inherit;
+    }
+
+    .metric-sub {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .empty-card {
+      margin-top: 14px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 44px 24px;
+      text-align: center;
+    }
+
+    .empty-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--navy);
+      margin: 0 0 6px;
+    }
+
+    .empty-desc {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="board">
+    <div class="header">
+      <div class="brand">
+        <img class="brand-logo" src="{{ logo_src | e }}" alt="VCES">
+        <span class="brand-divider"></span>
+        <h1 class="brand-title">实时飞行机组态势</h1>
+      </div>
+      <div class="header-meta">
+        <div class="live-tag">
+          <span class="live-sq{% if total_count == 0 %} idle{% endif %}"></span>
+          <span>在线 {{ total_count | e }} 架次</span>
+        </div>
+        <div class="timestamp">{{ updated_utc | e }} · {{ updated_bjt | e }}</div>
+      </div>
+    </div>
+
+    {% if total_count > 0 %}
+    <div class="kpi-bar">
+      <div class="kpi-item">
+        <span class="kpi-label">在线机组</span>
+        <span class="kpi-value accent">{{ total_count | e }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">空中运行</span>
+        <span class="kpi-value">{{ airborne_count | e }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">地面阶段</span>
+        <span class="kpi-value">{{ ground_count | e }}</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">涉及航点</span>
+        <span class="kpi-value">{{ airport_count | e }}</span>
+      </div>
+    </div>
+
+    <div class="flights">
+      {% for f in flights %}
+      <div class="flight-card tone-{{ f.status_tone | e }}">
+        <div class="flight-top">
+          <div class="ident-block">
+            <div class="ident-row">
+              <span class="ident">{{ f.ident | e }}</span>
+              {% if f.secondary_callsign %}
+              <span class="callsign-sub">{{ f.secondary_callsign | e }}</span>
+              {% endif %}
+            </div>
+            <div class="airline-name">{{ (f.airline_name or "Virtual China Eastern Group") | e }}</div>
+          </div>
+
+          <div class="route-block">
+            <div class="airport">
+              <div class="icao">{{ f.dpt_icao | e }}</div>
+              <div class="airport-name">{{ (f.dpt_name or "Departure") | e }}</div>
+            </div>
+
+            <div class="progress-wrap">
+              <div class="progress-meta">
+                <span>{{ f.distance | e }}</span>
+                <span>{{ f.progress_pct | e }}%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width: {{ f.progress_pct | e }}%;"></div>
+              </div>
+              {% if f.alt_icao %}
+              <div class="alt-apt">ALTN {{ f.alt_icao | e }}</div>
+              {% endif %}
+            </div>
+
+            <div class="airport arr">
+              <div class="icao">{{ f.arr_icao | e }}</div>
+              <div class="airport-name">{{ (f.arr_name or "Arrival") | e }}</div>
+            </div>
+          </div>
+
+          <div class="status-block">
+            <span class="status-badge status-{{ f.status_tone | e }}">{{ f.status_label | e }} · {{ f.status_code | e }}</span>
+          </div>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="metric">
+            <div class="metric-label">飞行机组</div>
+            <div class="metric-value sans">{{ f.crew_primary | e }}</div>
+            {% if f.crew_sub %}
+            <div class="metric-sub">{{ f.crew_sub | e }}</div>
+            {% endif %}
+          </div>
+          <div class="metric">
+            <div class="metric-label">执飞机型</div>
+            <div class="metric-value">{{ f.aircraft | e }}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">高度</div>
+            <div class="metric-value">{{ f.altitude | e }}</div>
+            {% if f.vs %}
+            <div class="metric-sub">{{ f.vs | e }}</div>
+            {% endif %}
+          </div>
+          <div class="metric">
+            <div class="metric-label">地速 / 航向</div>
+            <div class="metric-value">{{ f.gs | e }} · {{ f.heading | e }}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">已飞时长</div>
+            <div class="metric-value">{{ f.flight_time | e }}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">平台 / 应答机</div>
+            <div class="metric-value">{{ f.meta_primary | e }}</div>
+            {% if f.meta_sub %}
+            <div class="metric-sub">{{ f.meta_sub | e }}</div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-card">
+      <div class="empty-title">当前暂无在线飞行机组</div>
+      <p class="empty-desc">暂无活跃 ACARS 航班，机组上线后将在此实时显示。</p>
+    </div>
+    {% endif %}
+  </div>
+</body>
+</html>

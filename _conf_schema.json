@@ -1,0 +1,20 @@
+{
+  "base_url": {
+    "type": "string",
+    "description": "VA 系统地址",
+    "hint": "phpVMS v7 站点根地址（默认 https://sys.vmscesva.com）",
+    "default": "https://sys.vmscesva.com"
+  },
+  "api_key": {
+    "type": "string",
+    "description": "phpVMS API Key（可选）",
+    "hint": "实时航班接口无需填写；留作后续扩展需要鉴权的 VA 接口使用",
+    "default": "",
+    "secret": true
+  },
+  "request_timeout": {
+    "type": "int",
+    "description": "接口请求超时时间（秒）",
+    "default": 15
+  }
+}

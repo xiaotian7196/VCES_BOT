@@ -1,0 +1,13 @@
+name: astrbot_plugin_vces_ops
+author: vces
+version: "0.3.0"
+desc: 虚拟中国东方航空（VCES）模拟飞行 VA 运控插件，支持查询实时在线飞行机组并渲染态势图片，采用模块化结构便于扩展更多运控功能。
+display_name: VCES VA 运控助手
+short_desc: 查询 VCES 实时在线飞行机组并渲染运控态势图。
+repo: https://github.com/xiaotian7196/VCES_BOT
+category: integration
+tags:
+  - flightsim
+  - va
+  - phpvms
+  - vces
