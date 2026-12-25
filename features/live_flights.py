@@ -154,6 +154,8 @@ def parse_live_flights(raw_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
         dpt_name = str(dpt.get("location") or dpt.get("name") or "").strip()
         arr_name = str(arr.get("location") or arr.get("name") or "").strip()
+        dpt_full_name = str(dpt.get("name") or dpt_name or dpt_icao).strip()
+        arr_full_name = str(arr.get("name") or arr_name or arr_icao).strip()
 
         flown_nmi = _extract_nmi(pos.get("distance"))
         if flown_nmi is None:
@@ -218,22 +220,35 @@ def parse_live_flights(raw_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
         flights.append(
             {
+                "pirep_id": str(item.get("id") or "").strip(),
+                "flight_number": flight_number.upper(),
                 "ident": ident,
                 "secondary_callsign": secondary_callsign,
                 "airline_name": str(airline.get("name") or "").strip(),
                 "dpt_icao": dpt_icao,
                 "dpt_name": dpt_name,
+                "dpt_full_name": dpt_full_name,
+                "dpt_lat": _to_float(dpt.get("lat")),
+                "dpt_lon": _to_float(dpt.get("lon")),
                 "arr_icao": arr_icao,
                 "arr_name": arr_name,
+                "arr_full_name": arr_full_name,
+                "arr_lat": _to_float(arr.get("lat")),
+                "arr_lon": _to_float(arr.get("lon")),
                 "alt_icao": alt_icao,
+                "pilot_ident": pilot_ident,
                 "crew": crew_text,
                 "crew_primary": crew_primary,
                 "crew_sub": crew_sub,
                 "aircraft": aircraft_text,
+                "aircraft_reg": aircraft_reg,
                 "altitude": altitude_text,
                 "vs": _format_vs(pos.get("vs")),
                 "gs": gs_text,
                 "heading": heading_text,
+                "heading_deg": (hdg_val % 360.0) if hdg_val is not None else 0.0,
+                "lat": _to_float(pos.get("lat")),
+                "lon": _to_float(pos.get("lon")),
                 "flight_time": _format_duration(item.get("flight_time")),
                 "distance": distance_text,
                 "progress_pct": progress_pct,

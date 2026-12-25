@@ -48,11 +48,8 @@ class PhpVmsClient:
     def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             headers = {
-                "Accept": "application/json",
-                "User-Agent": "AstrBot-VCES-Ops/0.5.0",
+                "User-Agent": "AstrBot-VCES-Ops/0.6.0",
             }
-            if self.api_key:
-                headers["X-API-Key"] = self.api_key
             self._session = aiohttp.ClientSession(
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
@@ -68,8 +65,11 @@ class PhpVmsClient:
         """Send an async GET request to a phpVMS v7 API path and decode JSON."""
         url = f"{self.base_url}/{path.lstrip('/')}"
         session = self._get_session()
+        headers = {"Accept": "application/json"}
+        if self.api_key:
+            headers["X-API-Key"] = self.api_key
         try:
-            async with session.get(url, params=params) as resp:
+            async with session.get(url, params=params, headers=headers) as resp:
                 if resp.status != 200:
                     raise PhpVmsApiError(f"VA 接口返回 HTTP {resp.status} ({path})")
                 try:
@@ -90,3 +90,47 @@ class PhpVmsClient:
         if not isinstance(data, list):
             raise PhpVmsApiError("实时航班接口返回格式异常，缺少列表字段 data")
         return [item for item in data if isinstance(item, dict)]
+
+    async def get_pirep_track(self, pirep_id: str) -> list[tuple[float, float]]:
+        """Fetch flown GeoJSON track as (lat, lon) pairs for a live PIREP."""
+        cleaned = (pirep_id or "").strip()
+        if not cleaned or "/" in cleaned or ".." in cleaned:
+            return []
+        try:
+            payload = await self.get_json(f"/api/pireps/{cleaned}/acars/geojson")
+        except PhpVmsApiError:
+            return []
+        data = payload.get("data") if isinstance(payload, dict) else None
+        line = data.get("line") if isinstance(data, dict) else None
+        features = line.get("features") if isinstance(line, dict) else None
+        if not isinstance(features, list):
+            return []
+
+        coords: list[tuple[float, float]] = []
+        for feat in features:
+            geom = feat.get("geometry") if isinstance(feat, dict) else None
+            if not isinstance(geom, dict) or geom.get("type") != "LineString":
+                continue
+            for pt in geom.get("coordinates") or ():
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    try:
+                        lon, lat = float(pt[0]), float(pt[1])
+                    except (TypeError, ValueError):
+                        continue
+                    coords.append((lat, lon))
+        return coords
+
+    async def fetch_bytes(self, url: str, timeout: int = 8) -> bytes | None:
+        """Fetch raw binary content (e.g. map tiles) without sending VA API keys."""
+        session = self._get_session()
+        try:
+            async with session.get(
+                url,
+                headers={"Accept": "image/*,*/*;q=0.8"},
+                timeout=aiohttp.ClientTimeout(total=max(1, int(timeout))),
+            ) as resp:
+                if resp.status != 200:
+                    return None
+                return await resp.read()
+        except (aiohttp.ClientError, asyncio.TimeoutError, TimeoutError):
+            return None

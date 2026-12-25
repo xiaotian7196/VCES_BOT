@@ -4,7 +4,8 @@
 
 ## 当前功能
 
-- **实时飞行机组态势图**：从 `https://sys.vmscesva.com/livemap` 背后的 phpVMS v7 ACARS 接口（`/api/acars`）实时拉取在线机组信息，并使用 AstrBot 内置 `html_render`（HTML + Jinja2）渲染为运控态势卡片图片发送给用户；若图片渲染服务异常则自动降级为纯文本播报。
+- **实时飞行机组态势图（`/valive`）**：从 `https://sys.vmscesva.com/livemap` 背后的 phpVMS v7 ACARS 接口（`/api/acars`）实时拉取在线机组信息并渲染态势卡片；若图片渲染服务异常则自动降级为纯文本播报。
+- **实时航班地图（`/vamap <航班号>`）**：按航班号/呼号拉取实时飞机位置与 `/api/pireps/{id}/acars/geojson` 飞行轨迹，结合 Esri 地图瓦片渲染带红线航迹、机头朝向与底部遥测面板的实时航班地图。
 
 ## 安装与部署
 
@@ -28,6 +29,7 @@
 | 指令 | 别名 | 说明 |
 | --- | --- | --- |
 | `/valive` | `/实时机组`、`/在线机组` | 查询当前实时在线飞行机组并渲染态势图片 |
+| `/vamap <航班号/呼号/机组号/注册号>` | `/航班地图`、`/航迹图`、`/实时地图` | 精确匹配航班号、呼号、机组号或飞机注册号并渲染实时地图与已飞航迹（未输入参数时提示「请输入航班号」） |
 
 ## 目录结构与功能扩展方式
 
@@ -36,9 +38,12 @@
 ├── main.py                  # AstrBot Star 入口与指令路由（薄入口）
 ├── client.py                # 共享异步 phpVMS v7 HTTP 客户端（aiohttp）
 ├── features/
-│   └── live_flights.py      # 实时机组数据解析与模板上下文构建
+│   ├── live_flights.py      # 实时机组数据解析与模板上下文构建
+│   └── live_map.py          # 实时航班地图投影、瓦片拉取与航迹渲染
 ├── templates/
-│   └── live_flights.html    # 实时机组态势图 Jinja2 HTML 模板
+│   ├── live_flights.html    # 实时机组态势图 Jinja2 HTML 模板
+│   ├── live_map.html        # 实时航班地图 Jinja2 HTML 模板
+│   └── logo.png             # 顶栏内置 VCES Logo
 ├── metadata.yaml            # AstrBot 插件元数据
 ├── _conf_schema.json        # AstrBot WebUI 插件配置定义
 ├── requirements.txt         # 第三方 Python 依赖

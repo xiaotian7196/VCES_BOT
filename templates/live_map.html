@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=800, height=100">
+  <title>VCES 实时航班地图</title>
+  <style>
+    :root {
+      --navy: #13264d;
+      --blue: #1d4a94;
+      --red: #d7001c;
+      --ink: #161f30;
+      --muted: #647084;
+      --line: #d9e0e8;
+      --line-soft: #e9edf3;
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --soft: #f8f9fb;
+      --airborne-fg: #1d4a94;
+      --airborne-bg: #eef3fb;
+      --approach-fg: #17693f;
+      --approach-bg: #edf7f1;
+      --ground-fg: #7a5200;
+      --ground-bg: #fcf5e3;
+      --alert-fg: #a80016;
+      --alert-bg: #fcecef;
+    }
+
+    * {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      max-width: 800px;
+      height: auto;
+      min-height: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .board {
+      width: 100%;
+      padding: 16px;
+    }
+
+    .header {
+      background: var(--card);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--red);
+      padding: 13px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-logo {
+      height: 30px;
+      width: auto;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .brand-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--line);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--navy);
+      line-height: 1.2;
+      margin: 0;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .live-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border: 1px solid var(--line);
+      background: var(--soft);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .live-sq {
+      width: 6px;
+      height: 6px;
+      background: #16a34a;
+    }
+
+    .live-sq.idle {
+      background: #94a3b8;
+    }
+
+    .timestamp {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .map-shell {
+      border: 1px solid var(--line);
+      border-top: 0;
+      background: var(--card);
+    }
+
+    .map-canvas {
+      position: relative;
+      width: {{ map_width | e }}px;
+      height: {{ map_height | e }}px;
+      overflow: hidden;
+      background: #dce8f2;
+    }
+
+    .map-tile {
+      position: absolute;
+      width: 256px;
+      height: 256px;
+      display: block;
+      pointer-events: none;
+    }
+
+    .map-svg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: {{ map_width | e }}px;
+      height: {{ map_height | e }}px;
+      display: block;
+    }
+
+    .map-attrib {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      padding: 2px 7px;
+      background: rgba(255, 255, 255, 0.84);
+      font-size: 10px;
+      color: #475569;
+      line-height: 1.4;
+    }
+
+    /* Single-flight bottom bar (modeled on VCES Live Map info panel) */
+    .focus-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding: 14px 18px;
+      border-top: 1px solid var(--line);
+      background: var(--card);
+    }
+
+    .focus-main {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .focus-ident-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .focus-ident {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--navy);
+      line-height: 1.15;
+    }
+
+    .focus-sub-tag {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--soft);
+      border: 1px solid var(--line);
+      padding: 1px 6px;
+    }
+
+    .focus-route {
+      font-size: 13px;
+      color: var(--ink);
+      margin-top: 5px;
+      line-height: 1.35;
+    }
+
+    .focus-crew {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .focus-stats {
+      display: grid;
+      grid-template-columns: auto auto;
+      column-gap: 22px;
+      row-gap: 4px;
+      flex-shrink: 0;
+      padding-left: 16px;
+      border-left: 1px solid var(--line-soft);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .stat-row {
+      white-space: nowrap;
+      color: var(--muted);
+    }
+
+    .stat-row strong {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+      color: var(--ink);
+      font-weight: 700;
+      margin-left: 4px;
+    }
+
+    .stat-row strong.sans {
+      font-family: inherit;
+    }
+
+    /* Multi-flight compact summary list */
+    .fleet-table {
+      width: 100%;
+      border-collapse: collapse;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+    }
+
+    .fleet-table th {
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--soft);
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .fleet-table td {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line-soft);
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .fleet-table tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .mono {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+    }
+
+    .callsign-cell {
+      font-weight: 700;
+      color: var(--navy);
+    }
+
+    .status-chip {
+      display: inline-block;
+      padding: 2px 7px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+
+    .status-airborne {
+      color: var(--airborne-fg);
+      background: var(--airborne-bg);
+      border-color: #cdddf5;
+    }
+
+    .status-approach {
+      color: var(--approach-fg);
+      background: var(--approach-bg);
+      border-color: #c5e6d2;
+    }
+
+    .status-ground {
+      color: var(--ground-fg);
+      background: var(--ground-bg);
+      border-color: #eedba8;
+    }
+
+    .status-alert {
+      color: var(--alert-fg);
+      background: var(--alert-bg);
+      border-color: #f3c4cc;
+    }
+
+    .hint-bar {
+      padding: 7px 14px;
+      border-top: 1px solid var(--line-soft);
+      background: var(--soft);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .empty-bar {
+      padding: 14px 18px;
+      border-top: 1px solid var(--line);
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+      background: var(--card);
+    }
+  </style>
+</head>
+<body>
+  <div class="board">
+    <div class="header">
+      <div class="brand">
+        <img class="brand-logo" src="{{ logo_src | e }}" alt="VCES">
+        <span class="brand-divider"></span>
+        <h1 class="brand-title">实时航班地图</h1>
+      </div>
+      <div class="header-meta">
+        <div class="live-tag">
+          <span class="live-sq{% if total_online == 0 %} idle{% endif %}"></span>
+          <span>在线 {{ total_online | e }} 架次</span>
+        </div>
+        <div class="timestamp">{{ updated_utc | e }} · {{ updated_bjt | e }}</div>
+      </div>
+    </div>
+
+    <div class="map-shell">
+      <div class="map-canvas">
+        {% for tile in tiles %}
+        <img class="map-tile" src="{{ tile.src | e }}" style="left: {{ tile.left | e }}px; top: {{ tile.top | e }}px;" alt="">
+        {% endfor %}
+
+        <svg class="map-svg" viewBox="0 0 {{ map_width | e }} {{ map_height | e }}" xmlns="http://www.w3.org/2000/svg">
+          {% for line in planned_lines %}
+          <line x1="{{ line.x1 | e }}" y1="{{ line.y1 | e }}" x2="{{ line.x2 | e }}" y2="{{ line.y2 | e }}"
+                stroke="#13264d" stroke-opacity="0.45" stroke-width="1.6" stroke-dasharray="5,5" />
+          {% endfor %}
+
+          {% for points in tracks %}
+          <polyline points="{{ points | e }}" fill="none" stroke="#ffffff" stroke-opacity="0.72"
+                    stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" />
+          <polyline points="{{ points | e }}" fill="none" stroke="#d7001c"
+                    stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
+          {% endfor %}
+
+          {% for ap in airports %}
+          <rect x="{{ (ap.x - 3.5) | round(1) | e }}" y="{{ (ap.y - 3.5) | round(1) | e }}" width="7" height="7"
+                fill="{% if ap.role == 'dpt' %}#d7001c{% else %}#13264d{% endif %}" stroke="#ffffff" stroke-width="1.4" />
+          <text x="{{ ap.label_x | e }}" y="{{ ap.label_y | e }}" text-anchor="{{ ap.anchor | e }}"
+                font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700"
+                fill="#13264d" stroke="#ffffff" stroke-width="3" paint-order="stroke">{{ ap.icao | e }}</text>
+          {% endfor %}
+
+          {% for m in aircraft_markers %}
+          <g transform="translate({{ m.x | e }}, {{ m.y | e }}) rotate({{ m.heading_deg | e }})">
+            <path d="M0,-12 L2.2,-4.5 L11,1.5 L11,4.2 L2.2,1.6 L1.8,7.5 L5.2,10.2 L5.2,12 L0,10.4 L-5.2,12 L-5.2,10.2 L-1.8,7.5 L-2.2,1.6 L-11,4.2 L-11,1.5 L-2.2,-4.5 Z"
+                  fill="#111827" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round" />
+          </g>
+          {% if m.show_label %}
+          <text x="{{ m.label_x | e }}" y="{{ m.label_y | e }}" text-anchor="{{ m.label_anchor | e }}"
+                font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700"
+                fill="#13264d" stroke="#ffffff" stroke-width="3.2" paint-order="stroke">{{ m.label | e }}</text>
+          {% endif %}
+          {% endfor %}
+        </svg>
+
+        <div class="map-attrib">Tiles © Esri — Esri, DeLorme, NAVTEQ, USGS, TomTom</div>
+      </div>
+
+      {% if focused_flight %}
+      <div class="focus-bar">
+        <div class="focus-main">
+          <div class="focus-ident-row">
+            <span class="focus-ident">{{ (focused_flight.secondary_callsign or focused_flight.ident) | e }}</span>
+            {% if focused_flight.secondary_callsign and focused_flight.secondary_callsign != focused_flight.ident %}
+            <span class="focus-sub-tag">{{ focused_flight.ident | e }}</span>
+            {% endif %}
+            <span class="status-chip status-{{ focused_flight.status_tone | e }}">{{ focused_flight.status_label | e }}</span>
+          </div>
+          <div class="focus-route">
+            {{ focused_flight.dpt_full_name | e }} ({{ focused_flight.dpt_icao | e }}) → {{ focused_flight.arr_full_name | e }} ({{ focused_flight.arr_icao | e }})
+          </div>
+          <div class="focus-crew">
+            机组：{{ focused_flight.crew | e }} · 机型：{{ focused_flight.aircraft | e }}
+          </div>
+        </div>
+        <div class="focus-stats">
+          <div class="stat-row">状态:<strong class="sans">{{ focused_flight.status_label | e }}</strong></div>
+          <div class="stat-row">地速:<strong>{{ focused_flight.gs | e }}</strong></div>
+          <div class="stat-row">飞行时长:<strong>{{ focused_flight.flight_time | e }}</strong></div>
+          <div class="stat-row">高度:<strong>{{ focused_flight.altitude | e }}</strong></div>
+          <div class="stat-row">距离:<strong>{{ focused_flight.distance | e }}</strong></div>
+          <div class="stat-row">航向:<strong>{{ focused_flight.heading | e }}</strong></div>
+        </div>
+      </div>
+      {% elif flights %}
+      <table class="fleet-table">
+        <thead>
+          <tr>
+            <th>呼号</th>
+            <th>航线</th>
+            <th>机组 / 机型</th>
+            <th>高度</th>
+            <th>地速 / 航向</th>
+            <th>距离</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in flights %}
+          <tr>
+            <td class="mono callsign-cell">{{ (f.secondary_callsign or f.ident) | e }}</td>
+            <td class="mono">{{ f.dpt_icao | e }} → {{ f.arr_icao | e }}</td>
+            <td>{{ f.crew_primary | e }} · <span class="mono">{{ f.aircraft | e }}</span></td>
+            <td class="mono">{{ f.altitude | e }}</td>
+            <td class="mono">{{ f.gs | e }} · {{ f.heading | e }}</td>
+            <td class="mono">{{ f.distance | e }}</td>
+            <td><span class="status-chip status-{{ f.status_tone | e }}">{{ f.status_label | e }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="hint-bar">发送 /vamap &lt;航班号或呼号&gt; 可聚焦查看单机详细航迹（例如 /vamap {{ (flights[0].secondary_callsign or flights[0].ident) | e }}）</div>
+      {% else %}
+      <div class="empty-bar">当前暂无在线飞行机组，机组上线后将在此显示实时航迹与位置。</div>
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>

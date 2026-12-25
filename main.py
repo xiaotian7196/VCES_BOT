@@ -13,6 +13,11 @@ from .features.live_flights import (
     format_live_flights_text,
     load_live_flights_template,
 )
+from .features.live_map import (
+    fetch_live_map_context,
+    format_live_map_text,
+    load_live_map_template,
+)
 
 
 class VcesOpsPlugin(Star):
@@ -99,6 +104,36 @@ class VcesOpsPlugin(Star):
         except Exception:
             logger.exception("渲染 VCES 实时航班图片失败，回退为纯文本输出")
             yield event.plain_result(format_live_flights_text(context))
+
+    @filter.command("vamap", alias={"航班地图", "航迹图", "实时地图"})
+    async def vamap(self, event: AstrMessageEvent, query: str = ""):
+        """按航班号/呼号渲染 VA 实时航班地图与航迹"""
+        flight_query = query.strip()
+        if not flight_query:
+            yield event.plain_result("请输入航班号")
+            return
+
+        try:
+            context, notice = await fetch_live_map_context(self.client, query=flight_query)
+        except PhpVmsApiError as exc:
+            logger.warning("获取 VCES 实时地图数据失败: %s", exc)
+            yield event.plain_result(f"获取实时航班地图数据失败：{exc}")
+            return
+        except Exception as exc:
+            logger.exception("处理 VCES 实时地图数据时出现未预期异常")
+            yield event.plain_result(f"获取实时航班地图数据时发生异常：{exc}")
+            return
+
+        if context is None:
+            yield event.plain_result(notice)
+            return
+
+        try:
+            image_path = await self._render_template(load_live_map_template(), context)
+            yield event.image_result(image_path)
+        except Exception:
+            logger.exception("渲染 VCES 实时航班地图失败，回退为纯文本输出")
+            yield event.plain_result(format_live_map_text(context))
 
     async def terminate(self) -> None:
         """插件卸载或重载时释放 HTTP 会话资源。"""
