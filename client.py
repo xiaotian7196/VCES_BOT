@@ -48,10 +48,11 @@ class PhpVmsClient:
     def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             headers = {
-                "User-Agent": "AstrBot-VCES-Ops/0.6.1",
+                "User-Agent": "AstrBot-VCES-Ops/0.6.2",
             }
             self._session = aiohttp.ClientSession(
                 headers=headers,
+                connector=aiohttp.TCPConnector(limit=32),
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
             )
         return self._session
@@ -120,7 +121,7 @@ class PhpVmsClient:
                     coords.append((lat, lon))
         return coords
 
-    async def fetch_bytes(self, url: str, timeout: int = 8) -> bytes | None:
+    async def fetch_bytes(self, url: str, timeout: int = 4) -> bytes | None:
         """Fetch raw binary content (e.g. map tiles) without sending VA API keys."""
         session = self._get_session()
         try:

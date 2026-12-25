@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
@@ -14,6 +16,7 @@ from .features.live_flights import (
     load_live_flights_template,
 )
 from .features.live_map import (
+    MAP_RENDER_OPTIONS,
     fetch_live_map_context,
     format_live_map_text,
     load_live_map_template,
@@ -66,7 +69,10 @@ class VcesOpsPlugin(Star):
         else:
             self.t2i_endpoint = ""
 
-    async def _render_template(self, tmpl: str, context: dict) -> str:
+    async def _render_template(
+        self, tmpl: str, context: dict, options: dict | None = None
+    ) -> str:
+        render_opts = options or RENDER_OPTIONS
         # return_url=False downloads image bytes into an AstrBot temp file so local
         # 127.0.0.1 endpoints (e.g. astrbot_plugin_t2i_service) work across all platforms.
         if self.t2i_endpoint:
@@ -74,14 +80,14 @@ class VcesOpsPlugin(Star):
                 tmpl,
                 context,
                 return_url=False,
-                options=RENDER_OPTIONS,
+                options=render_opts,
                 endpoint=self.t2i_endpoint,
             )
         return await self.html_render(
             tmpl,
             context,
             return_url=False,
-            options=RENDER_OPTIONS,
+            options=render_opts,
         )
 
     @filter.command("valive", alias={"实时机组", "在线机组"})
@@ -113,6 +119,7 @@ class VcesOpsPlugin(Star):
             yield event.plain_result("请输入航班号")
             return
 
+        t0 = time.perf_counter()
         try:
             context, notice = await fetch_live_map_context(self.client, query=flight_query)
         except PhpVmsApiError as exc:
@@ -128,8 +135,17 @@ class VcesOpsPlugin(Star):
             yield event.plain_result(notice)
             return
 
+        t1 = time.perf_counter()
         try:
-            image_path = await self._render_template(load_live_map_template(), context)
+            image_path = await self._render_template(
+                load_live_map_template(), context, options=MAP_RENDER_OPTIONS
+            )
+            logger.info(
+                "[vces] /flinfo %s 耗时：数据+底图 %.2fs，渲染 %.2fs",
+                flight_query,
+                t1 - t0,
+                time.perf_counter() - t1,
+            )
             yield event.image_result(image_path)
         except Exception:
             logger.exception("渲染 VCES 实时航班地图失败，回退为纯文本输出")

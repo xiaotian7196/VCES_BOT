@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import math
+from collections import OrderedDict
 from datetime import datetime, timezone
 from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 from ..client import PhpVmsClient
 from .live_flights import (
     BEIJING_TZ,
+    RENDER_OPTIONS,
     TEMPLATE_DIR,
     load_logo_data_uri,
     parse_live_flights,
 )
 
 MAP_TEMPLATE_PATH = TEMPLATE_DIR / "live_map.html"
+MAP_RENDER_OPTIONS: dict[str, Any] = {
+    **RENDER_OPTIONS,
+    "quality": 85,
+}
 ESRI_TILE_URL = (
     "https://server.arcgisonline.com/ArcGIS/rest/services/"
     "World_Street_Map/MapServer/tile/{z}/{y}/{x}"
@@ -27,12 +33,17 @@ ESRI_TILE_URL = (
 TILE_SIZE = 256
 MAP_WIDTH = 766
 MAP_HEIGHT = 436
+MAP_BG_COLOR = (220, 232, 242)
 DEFAULT_CENTER = (33.0, 112.0)
 DEFAULT_ZOOM = 5
 MAX_MERCATOR_LAT = 85.05112878
 # shortcut: cap concurrent track fetches at 12 to keep /flinfo responsive, raise or paginate if VA events regularly exceed 12 simultaneous flights
 MAX_CONCURRENT_TRACKS = 12
-MAX_TILE_CONCURRENCY = 8
+MAX_TILE_CONCURRENCY = 16
+TILE_FETCH_TIMEOUT = 4
+# shortcut: in-memory LRU tile cache resets on AstrBot restart, add disk persistence only if cold restarts happen frequently
+TILE_CACHE_MAX = 256
+_TILE_CACHE: OrderedDict[tuple[int, int, int], bytes] = OrderedDict()
 
 
 def latlon_to_world_px(lat: float, lon: float, zoom: int) -> tuple[float, float]:
@@ -185,11 +196,64 @@ def _choose_single_flight_frame_points(
     return core_points or with_airports
 
 
+def _cache_get_tile(key: tuple[int, int, int]) -> bytes | None:
+    raw = _TILE_CACHE.get(key)
+    if raw is not None:
+        _TILE_CACHE.move_to_end(key)
+    return raw
+
+
+def _cache_put_tile(key: tuple[int, int, int], raw: bytes) -> None:
+    _TILE_CACHE[key] = raw
+    _TILE_CACHE.move_to_end(key)
+    while len(_TILE_CACHE) > TILE_CACHE_MAX:
+        _TILE_CACHE.popitem(last=False)
+
+
+def stitch_map_background(
+    tile_specs: list[dict[str, Any]],
+    tile_bytes: dict[tuple[int, int, int], bytes],
+    width: int = MAP_WIDTH,
+    height: int = MAP_HEIGHT,
+) -> str:
+    """Composite visible map tiles into one cropped JPEG data URI for fast t2i rendering."""
+    if not tile_bytes:
+        return ""
+    try:
+        from PIL import Image
+    except ImportError:
+        return ""
+
+    canvas = Image.new("RGB", (width, height), MAP_BG_COLOR)
+    pasted = 0
+    for spec in tile_specs:
+        raw = tile_bytes.get((spec["z"], spec["x"], spec["y"]))
+        if not raw:
+            continue
+        try:
+            with Image.open(io.BytesIO(raw)) as tile_im:
+                canvas.paste(
+                    tile_im.convert("RGB"),
+                    (int(round(spec["left"])), int(round(spec["top"]))),
+                )
+                pasted += 1
+        except Exception:
+            continue
+
+    if pasted == 0:
+        return ""
+
+    buf = io.BytesIO()
+    canvas.save(buf, format="JPEG", quality=84, optimize=True)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def build_live_map_context(
     flights: list[dict[str, Any]],
     tracks_by_pirep: dict[str, list[tuple[float, float]]],
     tile_images: dict[tuple[int, int, int], str],
     *,
+    map_bg_src: str = "",
     query: str = "",
     total_online: int | None = None,
     now_utc: datetime | None = None,
@@ -199,30 +263,23 @@ def build_live_map_context(
     ts_bjt = ts.astimezone(BEIJING_TZ)
 
     focused_flight = flights[0] if len(flights) == 1 else None
-
-    if focused_flight is not None:
-        raw_track = tracks_by_pirep.get(focused_flight.get("pirep_id", ""), [])
-        frame_points = _choose_single_flight_frame_points(focused_flight, raw_track)
-    else:
-        frame_points = []
-        for f in flights:
-            if f.get("lat") is not None and f.get("lon") is not None:
-                frame_points.append((f["lat"], f["lon"]))
-            frame_points.extend(
-                simplify_track(tracks_by_pirep.get(f.get("pirep_id", ""), []), max_points=40)
-            )
+    frame_points = _compute_frame_points(flights, tracks_by_pirep)
 
     zoom, origin_x, origin_y = compute_viewport(frame_points)
     tile_specs = collect_tile_specs(zoom, origin_x, origin_y)
-    tiles = [
-        {
-            "left": spec["left"],
-            "top": spec["top"],
-            "src": tile_images[(spec["z"], spec["x"], spec["y"])],
-        }
-        for spec in tile_specs
-        if (spec["z"], spec["x"], spec["y"]) in tile_images
-    ]
+    tiles = (
+        []
+        if map_bg_src
+        else [
+            {
+                "left": spec["left"],
+                "top": spec["top"],
+                "src": tile_images[(spec["z"], spec["x"], spec["y"])],
+            }
+            for spec in tile_specs
+            if (spec["z"], spec["x"], spec["y"]) in tile_images
+        ]
+    )
 
     svg_tracks: list[str] = []
     svg_planned: list[dict[str, float]] = []
@@ -298,6 +355,7 @@ def build_live_map_context(
         "map_width": MAP_WIDTH,
         "map_height": MAP_HEIGHT,
         "zoom": zoom,
+        "map_bg_src": map_bg_src,
         "tiles": tiles,
         "tracks": svg_tracks,
         "planned_lines": svg_planned,
@@ -348,22 +406,63 @@ def format_live_map_text(context: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-async def _fetch_tile_images(
+def _compute_frame_points(
+    flights: list[dict[str, Any]],
+    tracks_by_pirep: dict[str, list[tuple[float, float]]],
+) -> list[tuple[float, float]]:
+    if len(flights) == 1:
+        return _choose_single_flight_frame_points(
+            flights[0], tracks_by_pirep.get(flights[0].get("pirep_id", ""), [])
+        )
+    frame_points: list[tuple[float, float]] = []
+    for f in flights:
+        if f.get("lat") is not None and f.get("lon") is not None:
+            frame_points.append((f["lat"], f["lon"]))
+        frame_points.extend(
+            simplify_track(tracks_by_pirep.get(f.get("pirep_id", ""), []), max_points=40)
+        )
+    return frame_points
+
+
+async def _fetch_tile_bytes(
     client: PhpVmsClient, specs: list[dict[str, Any]]
-) -> dict[tuple[int, int, int], str]:
+) -> dict[tuple[int, int, int], bytes]:
+    tile_bytes: dict[tuple[int, int, int], bytes] = {}
+    missing: list[dict[str, Any]] = []
+    for spec in specs:
+        key = (spec["z"], spec["x"], spec["y"])
+        cached = _cache_get_tile(key)
+        if cached is not None:
+            tile_bytes[key] = cached
+        else:
+            missing.append(spec)
+
+    if not missing:
+        return tile_bytes
+
     sem = asyncio.Semaphore(MAX_TILE_CONCURRENCY)
 
-    async def _one(spec: dict[str, Any]) -> tuple[tuple[int, int, int], str | None]:
+    async def _one(spec: dict[str, Any]) -> tuple[tuple[int, int, int], bytes | None]:
         async with sem:
-            raw = await client.fetch_bytes(spec["url"])
-        if not raw:
-            return (spec["z"], spec["x"], spec["y"]), None
-        mime = "image/png" if raw.startswith(b"\x89PNG") else "image/jpeg"
-        b64 = base64.b64encode(raw).decode("ascii")
-        return (spec["z"], spec["x"], spec["y"]), f"data:{mime};base64,{b64}"
+            raw = await client.fetch_bytes(spec["url"], timeout=TILE_FETCH_TIMEOUT)
+        return (spec["z"], spec["x"], spec["y"]), raw
 
-    results = await asyncio.gather(*(_one(s) for s in specs))
-    return {key: data_uri for key, data_uri in results if data_uri}
+    results = await asyncio.gather(*(_one(s) for s in missing))
+    for key, raw in results:
+        if raw:
+            _cache_put_tile(key, raw)
+            tile_bytes[key] = raw
+    return tile_bytes
+
+
+def _bytes_to_data_uris(
+    tile_bytes: dict[tuple[int, int, int], bytes]
+) -> dict[tuple[int, int, int], str]:
+    uris: dict[tuple[int, int, int], str] = {}
+    for key, raw in tile_bytes.items():
+        mime = "image/png" if raw.startswith(b"\x89PNG") else "image/jpeg"
+        uris[key] = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+    return uris
 
 
 async def fetch_live_map_context(
@@ -386,42 +485,56 @@ async def fetch_live_map_context(
         )
         return None, f"未找到匹配「{query.strip()}」的在线航班。当前在线：{online_list}"
 
+    # Start tile downloads concurrently with PIREP track fetches using initial pos/airport bounds.
+    initial_zoom, initial_ox, initial_oy = compute_viewport(
+        _compute_frame_points(selected, {})
+    )
+    initial_specs = collect_tile_specs(initial_zoom, initial_ox, initial_oy)
+
     track_targets = [
         f for f in selected[:MAX_CONCURRENT_TRACKS] if f.get("pirep_id")
     ]
-    tracks_by_pirep: dict[str, list[tuple[float, float]]] = {}
-    if track_targets:
+
+    async def _fetch_tracks() -> dict[str, list[tuple[float, float]]]:
+        if not track_targets:
+            return {}
         fetched = await asyncio.gather(
             *(client.get_pirep_track(f["pirep_id"]) for f in track_targets),
             return_exceptions=True,
         )
-        for flight, track in zip(track_targets, fetched):
-            if isinstance(track, list):
-                tracks_by_pirep[flight["pirep_id"]] = track
+        return {
+            flight["pirep_id"]: track
+            for flight, track in zip(track_targets, fetched)
+            if isinstance(track, list)
+        }
 
-    # Compute the exact tile grid needed for this viewport and fetch tiles concurrently.
-    if len(selected) == 1:
-        frame_points = _choose_single_flight_frame_points(
-            selected[0], tracks_by_pirep.get(selected[0].get("pirep_id", ""), [])
-        )
-    else:
-        frame_points = []
-        for f in selected:
-            if f.get("lat") is not None and f.get("lon") is not None:
-                frame_points.append((f["lat"], f["lon"]))
-            frame_points.extend(
-                simplify_track(
-                    tracks_by_pirep.get(f.get("pirep_id", ""), []), max_points=40
-                )
-            )
-    zoom, origin_x, origin_y = compute_viewport(frame_points)
-    tile_specs = collect_tile_specs(zoom, origin_x, origin_y)
-    tile_images = await _fetch_tile_images(client, tile_specs)
+    tracks_by_pirep, tile_bytes = await asyncio.gather(
+        _fetch_tracks(),
+        _fetch_tile_bytes(client, initial_specs),
+    )
+
+    final_zoom, final_ox, final_oy = compute_viewport(
+        _compute_frame_points(selected, tracks_by_pirep)
+    )
+    final_specs = collect_tile_specs(final_zoom, final_ox, final_oy)
+    extra_specs = [
+        spec
+        for spec in final_specs
+        if (spec["z"], spec["x"], spec["y"]) not in tile_bytes
+    ]
+    if extra_specs:
+        tile_bytes.update(await _fetch_tile_bytes(client, extra_specs))
+
+    map_bg_src = await asyncio.to_thread(
+        stitch_map_background, final_specs, tile_bytes
+    )
+    tile_images = {} if map_bg_src else _bytes_to_data_uris(tile_bytes)
 
     context = build_live_map_context(
         selected,
         tracks_by_pirep,
         tile_images,
+        map_bg_src=map_bg_src,
         query=query,
         total_online=len(all_flights),
     )

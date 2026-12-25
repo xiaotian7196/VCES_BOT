@@ -143,6 +143,16 @@
       background: #dce8f2;
     }
 
+    .map-bg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: {{ map_width | e }}px;
+      height: {{ map_height | e }}px;
+      display: block;
+      pointer-events: none;
+    }
+
     .map-tile {
       position: absolute;
       width: 256px;
@@ -359,9 +369,13 @@
 
     <div class="map-shell">
       <div class="map-canvas">
+        {% if map_bg_src %}
+        <img class="map-bg" src="{{ map_bg_src | e }}" alt="">
+        {% else %}
         {% for tile in tiles %}
         <img class="map-tile" src="{{ tile.src | e }}" style="left: {{ tile.left | e }}px; top: {{ tile.top | e }}px;" alt="">
         {% endfor %}
+        {% endif %}
 
         <svg class="map-svg" viewBox="0 0 {{ map_width | e }} {{ map_height | e }}" xmlns="http://www.w3.org/2000/svg">
           {% for line in planned_lines %}

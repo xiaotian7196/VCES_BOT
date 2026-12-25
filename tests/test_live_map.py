@@ -204,6 +204,7 @@ class LiveMapTestCase(unittest.TestCase):
             registered: list[str] = []
 
             class _Logger:
+                def info(self, *a, **kw): pass
                 def warning(self, *a, **kw): pass
                 def exception(self, *a, **kw): pass
 
@@ -236,6 +237,7 @@ class LiveMapTestCase(unittest.TestCase):
             main_mod = __import__(f"{PKG_NAME}.main", fromlist=["VcesOpsPlugin"])
             self.assertIn("flinfo", registered)
             plugin = main_mod.VcesOpsPlugin(context=object(), config={})
+            map_mod._TILE_CACHE.clear()
 
             async def fake_live():
                 return [SAMPLE_FLIGHT_CSH]
@@ -243,8 +245,17 @@ class LiveMapTestCase(unittest.TestCase):
             async def fake_track(_pid):
                 return [(39.51, 116.41), (33.64, 117.22)]
 
-            async def fake_bytes(_url, timeout=8):
-                return b"\xff\xd8\xff\xd9"
+            tile_fetch_count = 0
+
+            async def fake_bytes(_url, timeout=4):
+                nonlocal tile_fetch_count
+                tile_fetch_count += 1
+                from PIL import Image
+                import io as _io
+
+                buf = _io.BytesIO()
+                Image.new("RGB", (256, 256), (200, 220, 240)).save(buf, format="JPEG")
+                return buf.getvalue()
 
             plugin.client.get_live_flights = fake_live
             plugin.client.get_pirep_track = fake_track
@@ -268,6 +279,13 @@ class LiveMapTestCase(unittest.TestCase):
 
             res_ok = asyncio.run(run_cmd("CSH8102"))
             self.assertEqual(res_ok, [("image", "/tmp/flinfo.jpg")])
+            first_fetches = tile_fetch_count
+            self.assertGreater(first_fetches, 0)
+
+            # Second call over same viewport must hit the in-memory LRU tile cache (0 new tile fetches).
+            res_cached = asyncio.run(run_cmd("CSH8102"))
+            self.assertEqual(res_cached, [("image", "/tmp/flinfo.jpg")])
+            self.assertEqual(tile_fetch_count, first_fetches)
 
             res_miss = asyncio.run(run_cmd("NONEXISTENT"))
             self.assertEqual(res_miss[0][0], "plain")
