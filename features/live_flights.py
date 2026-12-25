@@ -14,15 +14,15 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 TEMPLATE_PATH = TEMPLATE_DIR / "live_flights.html"
 LOGO_PATH = TEMPLATE_DIR / "logo.png"
-# Match AstrBot's 800px default width so even t2i nodes ignoring viewport_width never clip horizontally;
-# small viewport_height + full_page=True shrinks short boards without trailing whitespace.
+# Match AstrBot's 800px default width and use small viewport_height + full_page=True to avoid
+# trailing whitespace. Omit device_scale_factor_level so local astrbot_plugin_t2i_service can
+# apply its own configured device_scale_factor (default 2.0x) and output format settings.
 RENDER_OPTIONS: dict[str, Any] = {
     "type": "jpeg",
     "quality": 95,
     "full_page": True,
     "viewport_width": 800,
     "viewport_height": 100,
-    "device_scale_factor_level": "high",
 }
 
 # Status definitions mirrored from https://sys.vmscesva.com/livemap.

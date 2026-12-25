@@ -49,7 +49,7 @@ class PhpVmsClient:
         if self._session is None or self._session.closed:
             headers = {
                 "Accept": "application/json",
-                "User-Agent": "AstrBot-VCES-Ops/0.3.0",
+                "User-Agent": "AstrBot-VCES-Ops/0.5.0",
             }
             if self.api_key:
                 headers["X-API-Key"] = self.api_key

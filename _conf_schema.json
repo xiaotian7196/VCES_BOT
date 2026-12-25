@@ -16,5 +16,11 @@
     "type": "int",
     "description": "接口请求超时时间（秒）",
     "default": 15
+  },
+  "t2i_endpoint": {
+    "type": "string",
+    "description": "自定义文转图端点（可选）",
+    "hint": "留空默认使用 AstrBot 全局 t2i_endpoint（已在 astrbot_plugin_t2i_service 开启自动配置时无需填写）；若仅本插件走本地渲染，可填 http://127.0.0.1:8999/text2img",
+    "default": ""
   }
 }

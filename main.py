@@ -6,7 +6,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 
-from .client import DEFAULT_BASE_URL, PhpVmsApiError, PhpVmsClient
+from .client import DEFAULT_BASE_URL, PhpVmsApiError, PhpVmsClient, normalize_base_url
 from .features.live_flights import (
     RENDER_OPTIONS,
     fetch_live_flights_context,
@@ -51,6 +51,34 @@ class VcesOpsPlugin(Star):
                 timeout=timeout,
             )
 
+        raw_t2i_endpoint = str(self.config.get("t2i_endpoint") or "").strip()
+        if raw_t2i_endpoint:
+            try:
+                self.t2i_endpoint = normalize_base_url(raw_t2i_endpoint)
+            except ValueError as exc:
+                logger.warning("t2i_endpoint 配置无效（%s），回退为 AstrBot 全局文转图端点", exc)
+                self.t2i_endpoint = ""
+        else:
+            self.t2i_endpoint = ""
+
+    async def _render_template(self, tmpl: str, context: dict) -> str:
+        # return_url=False downloads image bytes into an AstrBot temp file so local
+        # 127.0.0.1 endpoints (e.g. astrbot_plugin_t2i_service) work across all platforms.
+        if self.t2i_endpoint:
+            return await self.context.html_renderer.render_custom_template(
+                tmpl,
+                context,
+                return_url=False,
+                options=RENDER_OPTIONS,
+                endpoint=self.t2i_endpoint,
+            )
+        return await self.html_render(
+            tmpl,
+            context,
+            return_url=False,
+            options=RENDER_OPTIONS,
+        )
+
     @filter.command("valive", alias={"实时机组", "在线机组"})
     async def valive(self, event: AstrMessageEvent):
         """查询当前实时在线 VA 飞行机组并渲染态势图片"""
@@ -66,12 +94,8 @@ class VcesOpsPlugin(Star):
             return
 
         try:
-            image_url = await self.html_render(
-                load_live_flights_template(),
-                context,
-                options=RENDER_OPTIONS,
-            )
-            yield event.image_result(image_url)
+            image_path = await self._render_template(load_live_flights_template(), context)
+            yield event.image_result(image_path)
         except Exception:
             logger.exception("渲染 VCES 实时航班图片失败，回退为纯文本输出")
             yield event.plain_result(format_live_flights_text(context))

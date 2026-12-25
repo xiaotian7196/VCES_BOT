@@ -87,6 +87,7 @@ class LiveFlightsTestCase(unittest.TestCase):
         self.assertEqual(schema["base_url"]["default"], "https://sys.vmscesva.com")
         self.assertEqual(schema["request_timeout"]["type"], "int")
         self.assertTrue(schema["api_key"]["secret"])
+        self.assertEqual(schema["t2i_endpoint"]["default"], "")
 
     def test_normalize_base_url_validation(self) -> None:
         self.assertEqual(
@@ -178,6 +179,7 @@ class LiveFlightsTestCase(unittest.TestCase):
         self.assertEqual(live_mod.RENDER_OPTIONS["viewport_width"], 800)
         self.assertEqual(live_mod.RENDER_OPTIONS["viewport_height"], 100)
         self.assertTrue(live_mod.RENDER_OPTIONS["full_page"])
+        self.assertNotIn("device_scale_factor_level", live_mod.RENDER_OPTIONS)
 
     def test_empty_state_template_and_text_fallback(self) -> None:
         ctx = live_mod.build_live_flights_context(
@@ -214,12 +216,27 @@ class LiveFlightsTestCase(unittest.TestCase):
                     registered_commands.append(name)
                     return lambda fn: fn
 
+            render_calls: list[dict] = []
+
+            class _HtmlRenderer:
+                async def render_custom_template(
+                    self, tmpl, data, return_url=True, options=None, endpoint=None
+                ):
+                    render_calls.append(
+                        {"via": "custom_endpoint", "return_url": return_url, "endpoint": endpoint}
+                    )
+                    return "/tmp/local_t2i.jpg"
+
+            class _Context:
+                html_renderer = _HtmlRenderer()
+
             class _Star:
                 def __init__(self, context):
                     self.context = context
 
-                async def html_render(self, tmpl, data, options=None):
-                    return "https://t2i.example/rendered.jpg"
+                async def html_render(self, tmpl, data, return_url=True, options=None):
+                    render_calls.append({"via": "html_render", "return_url": return_url})
+                    return "/tmp/astrbot_rendered.jpg"
 
             api_mod.AstrBotConfig = dict
             api_mod.logger = _Logger()
@@ -237,11 +254,12 @@ class LiveFlightsTestCase(unittest.TestCase):
             main_mod = __import__(f"{PKG_NAME}.main", fromlist=["VcesOpsPlugin"])
             self.assertIn("valive", registered_commands)
             plugin = main_mod.VcesOpsPlugin(
-                context=object(),
-                config={"base_url": "bad-url", "request_timeout": "invalid"},
+                context=_Context(),
+                config={"base_url": "bad-url", "request_timeout": "invalid", "t2i_endpoint": "bad"},
             )
             self.assertEqual(plugin.client.base_url, client_mod.DEFAULT_BASE_URL)
             self.assertEqual(plugin.client.timeout, 15)
+            self.assertEqual(plugin.t2i_endpoint, "")
 
             async def fake_live():
                 return [SAMPLE_ACARS_ITEM]
@@ -255,14 +273,33 @@ class LiveFlightsTestCase(unittest.TestCase):
                 def image_result(self, url: str):
                     return ("image", url)
 
-            async def collect():
-                return [item async for item in plugin.valive(_Event())]
+            async def collect(target=plugin):
+                return [item async for item in target.valive(_Event())]
 
-            # 1) Image render succeeds
+            # 1) Default path uses return_url=False so local t2i works on all platforms
             res = asyncio.run(collect())
-            self.assertEqual(res, [("image", "https://t2i.example/rendered.jpg")])
+            self.assertEqual(res, [("image", "/tmp/astrbot_rendered.jpg")])
+            self.assertEqual(render_calls[-1], {"via": "html_render", "return_url": False})
 
-            # 2) Image render fails -> graceful plain-text fallback
+            # 2) Explicit local t2i_endpoint (e.g. astrbot_plugin_t2i_service)
+            local_plugin = main_mod.VcesOpsPlugin(
+                context=_Context(),
+                config={"t2i_endpoint": "http://127.0.0.1:8999/text2img/"},
+            )
+            local_plugin.client.get_live_flights = fake_live
+            res_local = asyncio.run(collect(local_plugin))
+            self.assertEqual(res_local, [("image", "/tmp/local_t2i.jpg")])
+            self.assertEqual(
+                render_calls[-1],
+                {
+                    "via": "custom_endpoint",
+                    "return_url": False,
+                    "endpoint": "http://127.0.0.1:8999/text2img",
+                },
+            )
+            asyncio.run(local_plugin.terminate())
+
+            # 3) Image render fails -> graceful plain-text fallback
             async def broken_render(*a, **kw):
                 raise RuntimeError("t2i offline")
 
@@ -271,7 +308,7 @@ class LiveFlightsTestCase(unittest.TestCase):
             self.assertEqual(res_fb[0][0], "plain")
             self.assertIn("MU1 (CES1)", res_fb[0][1])
 
-            # 3) API failure -> clean error reply
+            # 4) API failure -> clean error reply
             async def broken_api():
                 raise client_mod.PhpVmsApiError("HTTP 503")
 

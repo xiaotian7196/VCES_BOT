@@ -13,7 +13,15 @@
    AstrBot/data/plugins/astrbot_plugin_vces_ops/
    ```
 2. 重启 AstrBot 或在 WebUI「插件」页重载插件（AstrBot 会自动安装 `requirements.txt` 中的依赖）。
-3. 如需调整站点地址、超时或为后续功能填入 phpVMS `api_key`，可在 AstrBot WebUI 的插件配置页直接修改（由 `_conf_schema.json` 自动生成表单）。
+3. 如需调整站点地址、超时、为后续功能填入 phpVMS `api_key`，或指定本地渲染端点 `t2i_endpoint`，可在 AstrBot WebUI 的插件配置页直接修改（由 `_conf_schema.json` 自动生成表单）。
+
+### 搭配本地 `astrbot_plugin_t2i_service` 使用
+
+本插件已适配 [astrbot_plugin_t2i_service](https://github.com/XTsat/astrbot_plugin_t2i_service)：
+
+- 渲染结果通过 `return_url=False` 落盘为本地临时图片再由 AstrBot 上传发送，避免 `http://127.0.0.1:8999/...` 链接在 QQ 官方机器人、Telegram、Discord 或跨容器协议端无法访问；
+- 不强制覆盖 `device_scale_factor`，直接沿用你在 `astrbot_plugin_t2i_service` 面板中设置的清晰度（默认 2.0 倍像素）与输出格式；
+- 若已在 `astrbot_plugin_t2i_service` 开启「自动写入 AstrBot 文转图端点」，本插件 `t2i_endpoint` 保持留空即可；若未改全局端点，直接在本插件配置中填入 `http://127.0.0.1:8999/text2img`。
 
 ## 指令列表
 
