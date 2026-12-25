@@ -30,7 +30,7 @@ MAP_HEIGHT = 436
 DEFAULT_CENTER = (33.0, 112.0)
 DEFAULT_ZOOM = 5
 MAX_MERCATOR_LAT = 85.05112878
-# shortcut: cap concurrent track fetches at 12 to keep /vamap responsive, raise or paginate if VA events regularly exceed 12 simultaneous flights
+# shortcut: cap concurrent track fetches at 12 to keep /flinfo responsive, raise or paginate if VA events regularly exceed 12 simultaneous flights
 MAX_CONCURRENT_TRACKS = 12
 MAX_TILE_CONCURRENCY = 8
 
@@ -369,7 +369,7 @@ async def _fetch_tile_images(
 async def fetch_live_map_context(
     client: PhpVmsClient, query: str = ""
 ) -> tuple[dict[str, Any] | None, str]:
-    """Fetch live flights, tracks, and Esri map tiles for /vamap.
+    """Fetch live flights, tracks, and Esri map tiles for /flinfo.
 
     Returns ``(context, "")`` on success, or ``(None, notice_message)`` when a
     user-supplied query does not match any active flight.

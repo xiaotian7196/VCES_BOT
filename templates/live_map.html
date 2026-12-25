@@ -453,7 +453,7 @@
           {% endfor %}
         </tbody>
       </table>
-      <div class="hint-bar">发送 /vamap &lt;航班号或呼号&gt; 可聚焦查看单机详细航迹（例如 /vamap {{ (flights[0].secondary_callsign or flights[0].ident) | e }}）</div>
+      <div class="hint-bar">发送 /flinfo &lt;航班号或呼号&gt; 可聚焦查看单机详细航迹（例如 /flinfo {{ (flights[0].secondary_callsign or flights[0].ident) | e }}）</div>
       {% else %}
       <div class="empty-bar">当前暂无在线飞行机组，机组上线后将在此显示实时航迹与位置。</div>
       {% endif %}

@@ -48,7 +48,7 @@ class PhpVmsClient:
     def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             headers = {
-                "User-Agent": "AstrBot-VCES-Ops/0.6.0",
+                "User-Agent": "AstrBot-VCES-Ops/0.6.1",
             }
             self._session = aiohttp.ClientSession(
                 headers=headers,

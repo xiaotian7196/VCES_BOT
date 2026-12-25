@@ -1,4 +1,4 @@
-"""Unit tests for the /vamap live aircraft map feature."""
+"""Unit tests for the /flinfo live aircraft map feature."""
 
 from __future__ import annotations
 
@@ -176,7 +176,7 @@ class LiveMapTestCase(unittest.TestCase):
         html_all = jinja2.Template(tmpl_str).render(**ctx_all)
         self.assertIn("CSH8102", html_all)
         self.assertIn("CKK2345", html_all)
-        self.assertIn("/vamap", html_all)
+        self.assertIn("/flinfo", html_all)
 
         # 3) Empty state
         ctx_empty = map_mod.build_live_map_context([], {}, {}, now_utc=ts)
@@ -184,7 +184,7 @@ class LiveMapTestCase(unittest.TestCase):
         self.assertIn("当前暂无在线飞行机组", html_empty)
         self.assertIn("当前暂无在线飞行机组", map_mod.format_live_map_text(ctx_empty))
 
-    def test_vamap_command_wiring_and_unmatched_query(self) -> None:
+    def test_flinfo_command_wiring_and_unmatched_query(self) -> None:
         saved = {
             k: sys.modules.get(k)
             for k in (
@@ -218,7 +218,7 @@ class LiveMapTestCase(unittest.TestCase):
                     self.context = context
 
                 async def html_render(self, tmpl, data, return_url=True, options=None):
-                    return "/tmp/vamap.jpg"
+                    return "/tmp/flinfo.jpg"
 
             api_mod.AstrBotConfig = dict
             api_mod.logger = _Logger()
@@ -234,7 +234,7 @@ class LiveMapTestCase(unittest.TestCase):
             sys.modules.pop(f"{PKG_NAME}.main", None)
 
             main_mod = __import__(f"{PKG_NAME}.main", fromlist=["VcesOpsPlugin"])
-            self.assertIn("vamap", registered)
+            self.assertIn("flinfo", registered)
             plugin = main_mod.VcesOpsPlugin(context=object(), config={})
 
             async def fake_live():
@@ -258,7 +258,7 @@ class LiveMapTestCase(unittest.TestCase):
                     return ("image", path)
 
             async def run_cmd(q: str = ""):
-                return [item async for item in plugin.vamap(_Event(), query=q)]
+                return [item async for item in plugin.flinfo(_Event(), query=q)]
 
             res_empty = asyncio.run(run_cmd(""))
             self.assertEqual(res_empty, [("plain", "请输入航班号")])
@@ -267,7 +267,7 @@ class LiveMapTestCase(unittest.TestCase):
             self.assertEqual(res_blank, [("plain", "请输入航班号")])
 
             res_ok = asyncio.run(run_cmd("CSH8102"))
-            self.assertEqual(res_ok, [("image", "/tmp/vamap.jpg")])
+            self.assertEqual(res_ok, [("image", "/tmp/flinfo.jpg")])
 
             res_miss = asyncio.run(run_cmd("NONEXISTENT"))
             self.assertEqual(res_miss[0][0], "plain")

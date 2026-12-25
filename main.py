@@ -105,8 +105,8 @@ class VcesOpsPlugin(Star):
             logger.exception("渲染 VCES 实时航班图片失败，回退为纯文本输出")
             yield event.plain_result(format_live_flights_text(context))
 
-    @filter.command("vamap", alias={"航班地图", "航迹图", "实时地图"})
-    async def vamap(self, event: AstrMessageEvent, query: str = ""):
+    @filter.command("flinfo", alias={"航班地图", "航迹图", "实时地图"})
+    async def flinfo(self, event: AstrMessageEvent, query: str = ""):
         """按航班号/呼号渲染 VA 实时航班地图与航迹"""
         flight_query = query.strip()
         if not flight_query:
